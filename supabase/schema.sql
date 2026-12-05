@@ -78,6 +78,7 @@ revoke all on all sequences in schema drf from public, anon, authenticated;
 revoke all on all functions in schema drf from public, anon, authenticated;
 grant all on all tables    in schema drf to service_role;
 grant all on all sequences in schema drf to service_role;
+grant execute on all functions in schema drf to service_role;
 
 -- Anything created in drf later gets the same treatment automatically.
 alter default privileges in schema drf revoke all on tables    from public, anon, authenticated;
