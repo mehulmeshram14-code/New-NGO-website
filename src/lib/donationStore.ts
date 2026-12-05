@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "@supabase/supabase-js";
 
 /**
  * Where donation records live. Every payment route goes through getDonationStore().
@@ -97,12 +97,14 @@ export function getDonationStore(): DonationStore {
 // ---------------------------------------------------------------------------
 
 /**
- * Table names in Supabase (see supabase/schema.sql). The Supabase account is shared with
- * other websites, so every DeepRoots table is prefixed with "drf_".
+ * Where the tables live in Supabase (see supabase/schema.sql). The project is shared with
+ * other websites, so DeepRoots keeps its tables in its own "drf" schema, which must be
+ * listed under Project Settings → Data API → Exposed schemas.
  */
+export const DB_SCHEMA = "drf";
 export const TABLES = {
-  donations: "drf_donations",
-  webhookEvents: "drf_webhook_events",
+  donations: "donations",
+  webhookEvents: "webhook_events",
 } as const;
 
 interface DonationRow {
@@ -164,13 +166,17 @@ function getSupabaseStore(url: string, serviceRoleKey: string): DonationStore {
   const cacheKey = `${url}|${serviceRoleKey.slice(-8)}`;
   if (supabaseStore?.key === cacheKey) return supabaseStore.store;
 
-  const client: SupabaseClient = createClient(url, serviceRoleKey, {
+  const client = createClient(url, serviceRoleKey, {
+    db: { schema: DB_SCHEMA },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 
   const fail = (action: string, error: { message: string; code?: string }) => {
     // Log the detail on the server; callers return a generic error to the browser.
     console.error(`Supabase ${action} failed:`, error.code, error.message);
+    if (error.code === "PGRST106") {
+      console.error(`Add "${DB_SCHEMA}" under Supabase → Project Settings → Data API → Exposed schemas.`);
+    }
     return new Error(`Database ${action} failed.`);
   };
 

@@ -40,7 +40,8 @@ RAZORPAY_KEY_SECRET=...
 # Optional until the webhook is configured in Razorpay
 RAZORPAY_WEBHOOK_SECRET=
 
-# Database: Supabase (Project Settings → API), tables from supabase/schema.sql.
+# Database: Supabase (Project Settings → API). Run supabase/schema.sql and add the "drf"
+# schema under Project Settings → Data API → Exposed schemas.
 # Use the service_role key (server only). With both set, keep ALLOW_MEMORY_STORE=false so a
 # database outage shows an error instead of silently keeping donations in memory.
 SUPABASE_URL=https://xxxx.supabase.co

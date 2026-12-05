@@ -4,7 +4,7 @@
  *   npx tsx --env-file=.env.production.local scripts/check-supabase.ts
  */
 import { createClient } from "@supabase/supabase-js";
-import { getDonationStore, TABLES } from "../src/lib/donationStore";
+import { DB_SCHEMA, getDonationStore, TABLES } from "../src/lib/donationStore";
 
 const url = process.env.SUPABASE_URL;
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -64,7 +64,7 @@ async function main() {
   // Visitors (the public anon key) must not be able to read or write either table.
   const anonKey = process.env.SUPABASE_ANON_KEY;
   if (anonKey) {
-    const anon = createClient(url!, anonKey, { auth: { persistSession: false } });
+    const anon = createClient(url!, anonKey, { db: { schema: DB_SCHEMA }, auth: { persistSession: false } });
     const readDonations = await anon.from(TABLES.donations).select("reference").eq("reference", reference);
     const readEvents = await anon.from(TABLES.webhookEvents).select("event_id").eq("event_id", eventId);
     check(
@@ -92,7 +92,7 @@ main()
   .catch((err) => check("Unexpected error", false, (err as Error).message))
   .finally(async () => {
     // Clean up the test rows.
-    const admin = createClient(url!, key!, { auth: { persistSession: false } });
+    const admin = createClient(url!, key!, { db: { schema: DB_SCHEMA }, auth: { persistSession: false } });
     await admin.from(TABLES.webhookEvents).delete().eq("event_id", eventId);
     await admin.from(TABLES.donations).delete().in("reference", [reference, `${reference}-ANON`]);
     const failed = results.filter(([, ok]) => !ok).length;
