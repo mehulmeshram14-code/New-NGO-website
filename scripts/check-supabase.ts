@@ -61,12 +61,28 @@ async function main() {
   const second = await store.recordEvent({ eventId, eventType: "payment.captured", razorpayOrderId: orderId });
   check("Webhook event dedup (unique event_id)", first === true && second === false && (await store.hasEvent(eventId)));
 
-  // The public anon key must not be able to read donations (Row Level Security).
+  // Visitors (the public anon key) must not be able to read or write either table.
   const anonKey = process.env.SUPABASE_ANON_KEY;
   if (anonKey) {
     const anon = createClient(url!, anonKey, { auth: { persistSession: false } });
-    const { data } = await anon.from(TABLES.donations).select("reference").eq("reference", reference);
-    check("Public anon key cannot read donations", !data || data.length === 0);
+    const readDonations = await anon.from(TABLES.donations).select("reference").eq("reference", reference);
+    const readEvents = await anon.from(TABLES.webhookEvents).select("event_id").eq("event_id", eventId);
+    check(
+      "Public anon key cannot read either table",
+      (!readDonations.data || readDonations.data.length === 0) && (!readEvents.data || readEvents.data.length === 0),
+      `donations: ${readDonations.error?.message ?? "no rows"}; events: ${readEvents.error?.message ?? "no rows"}`
+    );
+    const write = await anon.from(TABLES.donations).insert({
+      reference: `${reference}-ANON`,
+      campaign_id: "general",
+      campaign_name: "x",
+      donor_name: "x",
+      donor_phone: "x",
+      amount: 1,
+      amount_paise: 100,
+      razorpay_order_id: `${orderId}-ANON`,
+    });
+    check("Public anon key cannot write", Boolean(write.error), write.error?.message ?? "insert was ALLOWED");
   } else {
     console.log("ℹ️  Skipped anon-key check (set SUPABASE_ANON_KEY to include it).");
   }
@@ -78,7 +94,7 @@ main()
     // Clean up the test rows.
     const admin = createClient(url!, key!, { auth: { persistSession: false } });
     await admin.from(TABLES.webhookEvents).delete().eq("event_id", eventId);
-    await admin.from(TABLES.donations).delete().eq("reference", reference);
+    await admin.from(TABLES.donations).delete().in("reference", [reference, `${reference}-ANON`]);
     const failed = results.filter(([, ok]) => !ok).length;
     console.log(failed ? `\n${failed} check(s) failed.` : "\nAll checks passed. Test rows removed.");
     process.exit(failed ? 1 : 0);

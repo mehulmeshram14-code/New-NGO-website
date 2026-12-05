@@ -4,9 +4,13 @@
 -- This Supabase account is shared with other websites, so every object this file creates
 -- (tables, indexes, function, trigger) starts with "drf_" to avoid clashing with theirs.
 --
--- Access: Row Level Security is ON and no policies are defined, so the public "anon" key
--- (and anyone with it) can read or write nothing. Only the website's server, using the
--- service_role key, can access these tables.
+-- Access: these tables are NOT accessible to visitors or end users. ("public" below is only
+-- the name of Postgres's default schema, not an access level.) Two independent locks:
+--   1. Row Level Security is ON with no policies: the browser roles (anon, authenticated)
+--      see no rows and can change nothing.
+--   2. All privileges are revoked from those roles (bottom of this file), so even a policy
+--      added by mistake later cannot expose donor data.
+-- Only the website's server, using the service_role key, can read or write.
 
 -- One row per donation attempt, created when the donor clicks Pay.
 create table if not exists public.drf_donations (
@@ -60,8 +64,23 @@ create trigger drf_donations_set_updated_at
   before update on public.drf_donations
   for each row execute function public.drf_set_updated_at();
 
+-- Lock 1: Row Level Security on, with no policies.
 alter table public.drf_donations      enable row level security;
 alter table public.drf_webhook_events enable row level security;
+
+-- Lock 2: no table or function privileges at all for visitors (anon) or signed-in users
+-- (authenticated). The server's service_role keeps full access.
+revoke all on table public.drf_donations      from anon, authenticated;
+revoke all on table public.drf_webhook_events from anon, authenticated;
+revoke all on sequence public.drf_donations_id_seq from anon, authenticated;
+revoke all on function public.drf_set_updated_at() from public, anon, authenticated;
+grant all on table public.drf_donations      to service_role;
+grant all on table public.drf_webhook_events to service_role;
+grant all on sequence public.drf_donations_id_seq to service_role;
+
+-- Check the lock (should return no rows for anon/authenticated):
+--   select grantee, table_name, privilege_type from information_schema.role_table_grants
+--   where table_name in ('drf_donations', 'drf_webhook_events') and grantee in ('anon', 'authenticated');
 
 -- Handy queries (run in the SQL editor):
 --   Successful donations, newest first:
