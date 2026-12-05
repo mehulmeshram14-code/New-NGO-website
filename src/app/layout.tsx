@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { GoogleTagManager } from "@next/third-parties/google";
 import { DM_Serif_Display, Montserrat } from "next/font/google";
 import localFont from "next/font/local";
 import "./globals.css";
@@ -21,6 +22,9 @@ const samarkan = localFont({
   display: "swap",
 });
 
+/** Google Tag Manager container; tags (GA4, Meta, Ads…) are configured inside GTM itself. */
+const GTM_ID = "GTM-M9MQ3PPX";
+
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://thedeeprootsfoundation.org"),
   title: "DeepRoots Foundation | Food Security & Community Upliftment in Vidarbha",
@@ -34,6 +38,8 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${montserrat.variable} ${dmSerifDisplay.variable} ${samarkan.variable} scroll-smooth antialiased`}>
+      {/* Loads on every page, including the standalone campaign landing pages. */}
+      <GoogleTagManager gtmId={GTM_ID} />
       <body className="min-h-screen flex flex-col bg-ivory text-charcoal font-sans">
         {children}
       </body>

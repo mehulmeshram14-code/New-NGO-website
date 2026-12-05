@@ -11,6 +11,7 @@
     "deploy": "bash deploy/deploy.sh"
   },
   "dependencies": {
+    "@next/third-parties": "^16.4.5",
     "@svg-maps/india": "^2.0.0",
     "canvas-confetti": "^1.9.4",
     "clsx": "^2.1.1",

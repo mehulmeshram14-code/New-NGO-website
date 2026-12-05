@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function PrivacyPolicyPage() {
   return (
-    <LegalPage eyebrow="Data protection" title="Privacy Policy" updated="Last updated: November 2026">
+    <LegalPage eyebrow="Data protection" title="Privacy Policy" updated="Last updated: December 2026">
       <h2>1. Our commitment to privacy</h2>
       <p>
         DeepRoots Foundation (&ldquo;we&rdquo;, &ldquo;our&rdquo;, &ldquo;us&rdquo;) respects the privacy of our donors,
@@ -40,6 +40,12 @@ export default function PrivacyPolicyPage() {
         </li>
         <li>
           <strong>Google Forms</strong> collects messages sent through our contact form, under Google&rsquo;s privacy policy.
+        </li>
+        <li>
+          <strong>Google Tag Manager</strong> loads the analytics and advertising measurement tools we use to understand
+          how visitors find and use this site. These tools may set cookies and collect information such as pages viewed,
+          device and browser type, and approximate location. When you donate, we share the donation amount, campaign
+          and receipt number with them, never your name, phone number or email address.
         </li>
       </ul>
 

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import confetti from "canvas-confetti";
+import { sendGTMEvent } from "@next/third-parties/google";
 import { ArrowLeft, Check, CircleCheck, Clock, House, Link2, MessageCircle, Printer, Share2 } from "lucide-react";
 import { cn } from "@/components/ui/Button";
 import { EmailText } from "@/components/ui/EmailText";
@@ -24,6 +25,60 @@ const formatDate = (iso: string) =>
     minute: "2-digit",
     timeZone: "Asia/Kolkata",
   });
+
+/**
+ * Tells Google Tag Manager about a confirmed donation, once per receipt (not on refresh),
+ * as a GA4 "purchase" event so GA4 / Meta / Google Ads tags in GTM can count conversions.
+ * Only the amount, receipt number and campaign are sent: no name, phone or email.
+ */
+function trackDonationOnce(receipt: DonationReceipt): () => void {
+  const key = `deeproots:tracked:${receipt.reference}`;
+  try {
+    if (sessionStorage.getItem(key)) return () => {};
+  } catch {
+    // Storage blocked: still send it for this page view.
+  }
+
+  const send = () => {
+    const campaign = getCampaign(receipt.campaignId);
+    sendGTMEvent({ ecommerce: null }); // clear any previous ecommerce object, as GA4 recommends
+    sendGTMEvent({
+      event: "purchase",
+      donation_campaign: campaign.id,
+      ecommerce: {
+        transaction_id: receipt.reference,
+        value: receipt.amount,
+        currency: "INR",
+        items: [{ item_id: campaign.id, item_name: campaign.name, price: receipt.amount, quantity: 1 }],
+      },
+    });
+    try {
+      sessionStorage.setItem(key, "1"); // only after it was actually sent
+    } catch {
+      // ignore
+    }
+  };
+
+  // This page's effect can run before GTM's init script; events pushed then were being lost.
+  // Wait until GTM has started (its "gtm.start" entry is in the dataLayer), for up to 10s.
+  const gtmStarted = () =>
+    ((window as unknown as { dataLayer?: Record<string, unknown>[] }).dataLayer ?? []).some((e) => e && "gtm.start" in e);
+  if (gtmStarted()) {
+    send();
+    return () => {};
+  }
+  let tries = 0;
+  const timer = window.setInterval(() => {
+    tries += 1;
+    if (gtmStarted()) {
+      window.clearInterval(timer);
+      send();
+    } else if (tries >= 50) {
+      window.clearInterval(timer); // GTM blocked (e.g. by an ad blocker): nothing to send to
+    }
+  }, 200);
+  return () => window.clearInterval(timer);
+}
 
 /** Celebrate once per donation, not on every refresh. */
 function celebrateOnce(reference: string) {
@@ -53,7 +108,9 @@ export function ThankYou() {
   const receipt = useMemo<DonationReceipt | null | undefined>(() => (hydrated ? loadReceipt() : undefined), [hydrated]);
 
   useEffect(() => {
-    if (receipt?.status === "confirmed") celebrateOnce(receipt.reference);
+    if (receipt?.status !== "confirmed") return;
+    celebrateOnce(receipt.reference);
+    return trackDonationOnce(receipt);
   }, [receipt]);
 
   if (receipt === undefined) {
