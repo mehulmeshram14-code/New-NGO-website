@@ -4,7 +4,7 @@
  *   npx tsx --env-file=.env.production.local scripts/check-supabase.ts
  */
 import { createClient } from "@supabase/supabase-js";
-import { getDonationStore } from "../src/lib/donationStore";
+import { getDonationStore, TABLES } from "../src/lib/donationStore";
 
 const url = process.env.SUPABASE_URL;
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -65,7 +65,7 @@ async function main() {
   const anonKey = process.env.SUPABASE_ANON_KEY;
   if (anonKey) {
     const anon = createClient(url!, anonKey, { auth: { persistSession: false } });
-    const { data } = await anon.from("donations").select("reference").eq("reference", reference);
+    const { data } = await anon.from(TABLES.donations).select("reference").eq("reference", reference);
     check("Public anon key cannot read donations", !data || data.length === 0);
   } else {
     console.log("ℹ️  Skipped anon-key check (set SUPABASE_ANON_KEY to include it).");
@@ -77,8 +77,8 @@ main()
   .finally(async () => {
     // Clean up the test rows.
     const admin = createClient(url!, key!, { auth: { persistSession: false } });
-    await admin.from("webhook_events").delete().eq("event_id", eventId);
-    await admin.from("donations").delete().eq("reference", reference);
+    await admin.from(TABLES.webhookEvents).delete().eq("event_id", eventId);
+    await admin.from(TABLES.donations).delete().eq("reference", reference);
     const failed = results.filter(([, ok]) => !ok).length;
     console.log(failed ? `\n${failed} check(s) failed.` : "\nAll checks passed. Test rows removed.");
     process.exit(failed ? 1 : 0);

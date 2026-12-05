@@ -27,7 +27,7 @@ Without Razorpay keys the donation forms show a "gateway not configured" error. 
 - `src/components/` holds the UI. The donation form is `donation/DonationCard.tsx`, used by `/donate` and every campaign page; `/thank-you` shows the receipt.
 - `src/data/` holds the site content: copy, team, gallery, campaigns (`campaigns.ts`), donation amounts, contact details (`siteConfig.ts`).
 - `src/lib/` holds the payment backend: Razorpay helpers, the donation store (`donationStore.ts`: Supabase, or memory in development), validation, rate limiting.
-- `supabase/schema.sql` creates the `donations` and `webhook_events` tables; run it once in Supabase → SQL Editor.
+- `supabase/schema.sql` creates the `drf_donations` and `drf_webhook_events` tables (everything is prefixed `drf_` because the Supabase account is shared with other sites); run it once in Supabase → SQL Editor.
 
 ## Production checklist
 

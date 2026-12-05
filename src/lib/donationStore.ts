@@ -96,6 +96,15 @@ export function getDonationStore(): DonationStore {
 // Supabase
 // ---------------------------------------------------------------------------
 
+/**
+ * Table names in Supabase (see supabase/schema.sql). The Supabase account is shared with
+ * other websites, so every DeepRoots table is prefixed with "drf_".
+ */
+export const TABLES = {
+  donations: "drf_donations",
+  webhookEvents: "drf_webhook_events",
+} as const;
+
 interface DonationRow {
   reference: string;
   campaign_id: string;
@@ -166,7 +175,7 @@ function getSupabaseStore(url: string, serviceRoleKey: string): DonationStore {
   };
 
   const findOne = async (column: string, value: string) => {
-    const { data, error } = await client.from("donations").select(DONATION_COLUMNS).eq(column, value).maybeSingle<DonationRow>();
+    const { data, error } = await client.from(TABLES.donations).select(DONATION_COLUMNS).eq(column, value).maybeSingle<DonationRow>();
     if (error) throw fail("lookup", error);
     return data ? fromRow(data) : null;
   };
@@ -176,7 +185,7 @@ function getSupabaseStore(url: string, serviceRoleKey: string): DonationStore {
 
     async create(d) {
       const { data, error } = await client
-        .from("donations")
+        .from(TABLES.donations)
         .insert({
           reference: d.reference,
           campaign_id: d.campaignId,
@@ -214,7 +223,7 @@ function getSupabaseStore(url: string, serviceRoleKey: string): DonationStore {
 
     async update(reference, patch) {
       const { data, error } = await client
-        .from("donations")
+        .from(TABLES.donations)
         .update(updateToRow(patch))
         .eq("reference", reference)
         .select(DONATION_COLUMNS)
@@ -224,13 +233,13 @@ function getSupabaseStore(url: string, serviceRoleKey: string): DonationStore {
     },
 
     async hasEvent(eventId) {
-      const { data, error } = await client.from("webhook_events").select("event_id").eq("event_id", eventId).maybeSingle();
+      const { data, error } = await client.from(TABLES.webhookEvents).select("event_id").eq("event_id", eventId).maybeSingle();
       if (error) throw fail("event lookup", error);
       return Boolean(data);
     },
 
     async recordEvent(e) {
-      const { error } = await client.from("webhook_events").insert({
+      const { error } = await client.from(TABLES.webhookEvents).insert({
         event_id: e.eventId,
         event_type: e.eventType,
         razorpay_order_id: e.razorpayOrderId ?? null,
