@@ -3,7 +3,7 @@
 set -euo pipefail
 cd /var/www/deeproots
 
-# Secrets (MongoDB, Razorpay, site URL) live only on the server. Without them the build
+# Secrets (Supabase, Razorpay, site URL) live only on the server. Without them the build
 # would succeed but every donation would fail, so refuse to deploy.
 if [ ! -f .env.production.local ]; then
   echo "Missing /var/www/deeproots/.env.production.local (see deploy/README.md). Aborting." >&2

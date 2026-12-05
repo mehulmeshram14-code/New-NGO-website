@@ -26,7 +26,7 @@ After changing any of these files in the repo, copy them to their server locatio
 
 ## Server secrets: `/var/www/deeproots/.env.production.local`
 
-The site has a backend (Razorpay donations, MongoDB, contact form), so the server needs
+The site has a backend (Razorpay donations, Supabase database, contact form), so the server needs
 one env file. Next.js reads it during both `next build` and `next start`; it is git-ignored,
 so `git pull` never touches it. Create it once, readable only by the app user:
 
@@ -40,17 +40,21 @@ RAZORPAY_KEY_SECRET=...
 # Optional until the webhook is configured in Razorpay
 RAZORPAY_WEBHOOK_SECRET=
 
-# Database: set MONGODB_URI, or run without one by keeping donations in memory
-# (lost on restart/deploy; Razorpay's dashboard stays the permanent record).
-MONGODB_URI=
-ALLOW_MEMORY_STORE=true
+# Database: Supabase (Project Settings → API), tables from supabase/schema.sql.
+# Use the service_role key (server only). With both set, keep ALLOW_MEMORY_STORE=false so a
+# database outage shows an error instead of silently keeping donations in memory.
+SUPABASE_URL=https://xxxx.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=...
+ALLOW_MEMORY_STORE=false
 EOF
 chmod 600 /var/www/deeproots/.env.production.local
 ```
 
 - `NEXT_PUBLIC_SITE_URL` is baked in at build time, so a change needs a rebuild (`deploy-deeproots`).
-- Razorpay keys, MongoDB and `ALLOW_MEMORY_STORE` are read at runtime: after editing them,
+- Razorpay keys, Supabase settings and `ALLOW_MEMORY_STORE` are read at runtime: after editing them,
   `systemctl restart deeproots` is enough.
+- Without Supabase settings, donations work only with `ALLOW_MEMORY_STORE=true` (records are
+  lost on every restart/deploy; Razorpay's dashboard stays the permanent record).
 - Without Razorpay keys the site runs, but the donation form shows "gateway not configured".
 - Never set `ALLOW_PAYMENT_SIMULATION` here (it is ignored in production anyway).
 

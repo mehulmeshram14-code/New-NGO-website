@@ -12,10 +12,9 @@ import {
   isPaymentSimulationAllowed,
   verifyRazorpayPaymentSignature,
 } from "../src/lib/razorpay";
-import memoryStore from "../src/lib/memoryStore";
 import { CreateDonationOrderSchema } from "../src/lib/validation";
 import { checkRateLimit, getClientIp } from "../src/lib/rateLimit";
-import { isMemoryStoreAllowed } from "../src/lib/db";
+import { getDonationStore, isMemoryStoreAllowed, type DonationStatus, type NewDonation } from "../src/lib/donationStore";
 import { getCampaign } from "../src/data/campaigns";
 import { amountInWords } from "../src/lib/amountInWords";
 
@@ -286,94 +285,93 @@ async function runTestSuite() {
   }
 
   // --------------------------------------------------------------------------
-  // TEST 12: Incorrect amount or currency validation
+  // Helpers for the storage-backed tests below (memory backend: no Supabase env in tests).
   // --------------------------------------------------------------------------
-  try {
-    const item = memoryStore.findDonationByReference(testDonationRef);
-    const isCurrencyINR = item?.currency === "INR";
-    const amountMatches = item?.amountPaise === 135000;
-    const passed = isCurrencyINR && amountMatches;
-    recordTest(12, "Amount and currency validation", passed, `Internal record verified: Currency=${item?.currency}, AmountPaise=${item?.amountPaise}`);
-  } catch (err: unknown) {
-    recordTest(12, "Amount and currency validation", false, (err as Error).message);
-  }
-
-  // --------------------------------------------------------------------------
-  // TEST 13: Authorized but uncaptured payment
-  // --------------------------------------------------------------------------
-  try {
-    memoryStore.addDonation({
-      donationReference: "DRF-AUTH-TEST-13",
-      internalId: "DRF-AUTH-TEST-13",
-      donorName: "Auth Donor",
-      donorEmail: "auth@example.com",
+  const store = getDonationStore();
+  const seed = async (reference: string, overrides: Partial<NewDonation> & { status?: DonationStatus } = {}) => {
+    const { status, ...rest } = overrides;
+    await store.create({
+      reference,
+      campaignId: "general",
+      campaignName: "General Donation",
+      donorName: "Test Donor",
+      donorPhone: "9876543210",
+      donorEmail: null,
       amount: 1000,
       amountPaise: 100000,
       currency: "INR",
-      frequency: "one_time",
-      paymentProvider: "razorpay",
-      razorpayOrderId: "order_auth_13",
-      providerOrderId: "order_auth_13",
-      status: "pending",
-      paymentStatus: "pending",
-      campaign: "First Meal - Vidarbha",
-      isTaxReceiptRequested: false,
+      razorpayOrderId: `order_${reference}`,
+      ...rest,
     });
+    if (status && status !== "pending") await store.update(reference, { status });
+  };
+  const postWebhook = async (body: object, eventId: string) => {
+    process.env.RAZORPAY_WEBHOOK_SECRET = TEST_WEBHOOK_SECRET;
+    const raw = JSON.stringify(body);
+    const sig = crypto.createHmac("sha256", TEST_WEBHOOK_SECRET).update(raw).digest("hex");
+    const res = await webhookHandler(
+      new NextRequest("http://localhost:3000/api/donations/webhook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-razorpay-signature": sig, "x-razorpay-event-id": eventId },
+        body: raw,
+      })
+    );
+    return { status: res.status, body: await res.json() };
+  };
 
-    memoryStore.updateDonationStatus("DRF-AUTH-TEST-13", "authorized");
-    const updated = memoryStore.findDonationByReference("DRF-AUTH-TEST-13");
-    const passed = updated?.status === "authorized" && updated.paymentStatus !== "successful";
-    recordTest(13, "Authorized but uncaptured payment", passed, "Donation marked as authorized without falsely marking as successful/captured");
+  // --------------------------------------------------------------------------
+  // TEST 12: The order created in test 7 is stored with the right amount and currency
+  // --------------------------------------------------------------------------
+  try {
+    const item = await store.find({ reference: testDonationRef });
+    const passed = item?.currency === "INR" && item?.amountPaise === 135000 && item?.razorpayOrderId === testOrderId && item?.status === "pending";
+    recordTest(12, "Order stored with amount and currency", passed, `stored: ${item?.currency} ${item?.amountPaise} paise, status ${item?.status}`);
+  } catch (err: unknown) {
+    recordTest(12, "Order stored with amount and currency", false, (err as Error).message);
+  }
+
+  // --------------------------------------------------------------------------
+  // TEST 13: payment.authorized (without live keys) marks the donation authorized, not captured
+  // --------------------------------------------------------------------------
+  try {
+    await seed("DRF-AUTH-TEST-13");
+    await postWebhook(
+      { event: "payment.authorized", payload: { payment: { entity: { id: "pay_auth_13", order_id: "order_DRF-AUTH-TEST-13", amount: 100000 } } } },
+      "evt_auth_13"
+    );
+    const updated = await store.find({ reference: "DRF-AUTH-TEST-13" });
+    recordTest(13, "Authorized but uncaptured payment", updated?.status === "authorized" && updated?.razorpayPaymentId === "pay_auth_13", `status: ${updated?.status}`);
   } catch (err: unknown) {
     recordTest(13, "Authorized but uncaptured payment", false, (err as Error).message);
   }
 
   // --------------------------------------------------------------------------
-  // TEST 14: Captured payment
+  // TEST 14: payment.captured webhook records the capture
   // --------------------------------------------------------------------------
   try {
-    const capturedItem = memoryStore.markPaymentCaptured(
-      testDonationRef,
-      mockPaymentId,
-      "Automated Test Capture"
+    await seed("DRF-CAP-TEST-14");
+    await postWebhook(
+      { event: "payment.captured", payload: { payment: { entity: { id: "pay_cap_14", order_id: "order_DRF-CAP-TEST-14", amount: 100000, created_at: Math.floor(Date.now() / 1000) } } } },
+      "evt_cap_14"
     );
-    const passed =
-      capturedItem?.status === "captured" &&
-      capturedItem?.paymentStatus === "successful" &&
-      capturedItem?.razorpayPaymentId === mockPaymentId &&
-      Boolean(capturedItem?.capturedAt);
-
-    recordTest(14, "Captured payment verification", passed, `Status successfully updated to 'captured' and 'successful' at ${capturedItem?.capturedAt}`);
+    const item = await store.find({ reference: "DRF-CAP-TEST-14" });
+    const passed = item?.status === "captured" && item?.razorpayPaymentId === "pay_cap_14" && Boolean(item?.capturedAt) && Boolean(item?.verifiedBy);
+    recordTest(14, "Captured payment verification", passed, `status: ${item?.status}, captured at ${item?.capturedAt}`);
   } catch (err: unknown) {
     recordTest(14, "Captured payment verification", false, (err as Error).message);
   }
 
   // --------------------------------------------------------------------------
-  // TEST 15: Failed payment
+  // TEST 15: payment.failed webhook records the failure
   // --------------------------------------------------------------------------
   try {
-    memoryStore.addDonation({
-      donationReference: "DRF-FAIL-TEST-15",
-      internalId: "DRF-FAIL-TEST-15",
-      donorName: "Failed Donor",
-      donorEmail: "failed@example.com",
-      amount: 500,
-      amountPaise: 50000,
-      currency: "INR",
-      frequency: "one_time",
-      paymentProvider: "razorpay",
-      razorpayOrderId: "order_fail_15",
-      providerOrderId: "order_fail_15",
-      status: "pending",
-      paymentStatus: "pending",
-      campaign: "First Meal - Vidarbha",
-      isTaxReceiptRequested: false,
-    });
-
-    memoryStore.updateDonationStatus("DRF-FAIL-TEST-15", "failed");
-    const updated = memoryStore.findDonationByReference("DRF-FAIL-TEST-15");
-    const passed = updated?.status === "failed" && updated?.paymentStatus === "failed";
-    recordTest(15, "Failed payment recording", passed, "Failed payment recorded correctly with status 'failed'");
+    await seed("DRF-FAIL-TEST-15", { amount: 500, amountPaise: 50000 });
+    await postWebhook(
+      { event: "payment.failed", payload: { payment: { entity: { id: "pay_fail_15", order_id: "order_DRF-FAIL-TEST-15", amount: 50000 } } } },
+      "evt_fail_15"
+    );
+    const item = await store.find({ reference: "DRF-FAIL-TEST-15" });
+    recordTest(15, "Failed payment recording", item?.status === "failed", `status: ${item?.status}`);
   } catch (err: unknown) {
     recordTest(15, "Failed payment recording", false, (err as Error).message);
   }
@@ -382,92 +380,27 @@ async function runTestSuite() {
   // TEST 16: Duplicate webhook event (Idempotency)
   // --------------------------------------------------------------------------
   try {
-    process.env.RAZORPAY_WEBHOOK_SECRET = TEST_WEBHOOK_SECRET;
-
     // Real Razorpay deliveries carry the event ID in the x-razorpay-event-id header, not the body.
-    const webhookPayload = JSON.stringify({
-      event: "payment.captured",
-      payload: {
-        payment: {
-          entity: {
-            id: "pay_webhook_test_100",
-            order_id: testOrderId,
-            amount: 135000,
-            currency: "INR",
-            created_at: Math.floor(Date.now() / 1000),
-          },
-        },
-      },
-    });
-
-    const webhookSignature = crypto
-      .createHmac("sha256", TEST_WEBHOOK_SECRET)
-      .update(webhookPayload)
-      .digest("hex");
-
-    // First delivery
-    const req1 = new NextRequest("http://localhost:3000/api/donations/webhook", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-razorpay-signature": webhookSignature,
-        "x-razorpay-event-id": "evt_test_captured_001",
-      },
-      body: webhookPayload,
-    });
-    const res1 = await webhookHandler(req1);
-    const body1 = await res1.json();
-
-    // Second delivery (duplicate)
-    const req2 = new NextRequest("http://localhost:3000/api/donations/webhook", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-razorpay-signature": webhookSignature,
-        "x-razorpay-event-id": "evt_test_captured_001",
-      },
-      body: webhookPayload,
-    });
-    const res2 = await webhookHandler(req2);
-    const body2 = await res2.json();
-
-    const passed =
-      res1.status === 200 &&
-      body1.received === true &&
-      res2.status === 200 &&
-      body2.status === "already_processed";
-
-    recordTest(16, "Duplicate webhook event deduplication", passed, "Duplicate webhook delivery recognized and acknowledged idempotently");
+    const evt = { event: "payment.captured", payload: { payment: { entity: { id: "pay_webhook_test_100", order_id: testOrderId, amount: 135000, currency: "INR", created_at: Math.floor(Date.now() / 1000) } } } };
+    const first = await postWebhook(evt, "evt_test_captured_001");
+    const second = await postWebhook(evt, "evt_test_captured_001");
+    const passed = first.status === 200 && first.body.received === true && second.status === 200 && second.body.status === "already_processed";
+    recordTest(16, "Duplicate webhook event deduplication", passed, `second delivery: ${second.body.status ?? "processed again"}`);
   } catch (err: unknown) {
     recordTest(16, "Duplicate webhook event deduplication", false, (err as Error).message);
   }
 
   // --------------------------------------------------------------------------
-  // TEST 17: Out-of-order webhook events (Delayed failure protection)
+  // TEST 17: A delayed payment.failed cannot overwrite a captured donation
   // --------------------------------------------------------------------------
   try {
-    memoryStore.addDonation({
-      donationReference: "DRF-OOO-TEST-17",
-      internalId: "DRF-OOO-TEST-17",
-      donorName: "Capture First Donor",
-      donorEmail: "capture@example.com",
-      amount: 2000,
-      amountPaise: 200000,
-      currency: "INR",
-      frequency: "one_time",
-      paymentProvider: "razorpay",
-      status: "captured",
-      paymentStatus: "successful",
-      campaign: "First Meal - Vidarbha",
-      isTaxReceiptRequested: false,
-    });
-
-    // Simulate delayed failure webhook arriving AFTER captured
-    memoryStore.updateDonationStatus("DRF-OOO-TEST-17", "failed");
-    const checkItem = memoryStore.findDonationByReference("DRF-OOO-TEST-17");
-
-    const passed = checkItem?.status === "captured" && checkItem?.paymentStatus === "successful";
-    recordTest(17, "Out-of-order delayed failure protection", passed, "Delayed failure event prevented from overwriting captured status");
+    await seed("DRF-OOO-TEST-17", { amount: 2000, amountPaise: 200000, status: "captured" });
+    await postWebhook(
+      { event: "payment.failed", payload: { payment: { entity: { id: "pay_ooo_17_retry", order_id: "order_DRF-OOO-TEST-17", amount: 200000 } } } },
+      "evt_ooo_17"
+    );
+    const item = await store.find({ reference: "DRF-OOO-TEST-17" });
+    recordTest(17, "Out-of-order delayed failure protection", item?.status === "captured", `final status: ${item?.status}`);
   } catch (err: unknown) {
     recordTest(17, "Out-of-order delayed failure protection", false, (err as Error).message);
   }
@@ -476,26 +409,14 @@ async function runTestSuite() {
   // TEST 18: Duplicate verification requests (Idempotency)
   // --------------------------------------------------------------------------
   try {
-    memoryStore.addDonation({
-      donationReference: "DRF-IDEMP-TEST-18",
-      internalId: "DRF-IDEMP-TEST-18",
+    await seed("DRF-IDEMP-TEST-18", {
       donorName: "Idempotent Donor",
-      donorEmail: "idemp@example.com",
       amount: 1500,
       amountPaise: 150000,
-      currency: "INR",
-      frequency: "one_time",
-      paymentProvider: "razorpay",
       razorpayOrderId: "order_idemp_18",
-      providerOrderId: "order_idemp_18",
       razorpayPaymentId: "pay_idemp_18",
-      providerPaymentId: "pay_idemp_18",
       status: "captured",
-      paymentStatus: "successful",
-      campaign: "First Meal - Vidarbha",
-      isTaxReceiptRequested: false,
     });
-
     const req = new NextRequest("http://localhost:3000/api/donations/verify-payment", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -507,7 +428,6 @@ async function runTestSuite() {
         razorpay_signature: `sig_test_${"order_idemp_18".slice(-6)}`,
       }),
     });
-
     const savedSim = process.env.ALLOW_PAYMENT_SIMULATION;
     process.env.ALLOW_PAYMENT_SIMULATION = "true";
     const res = await verifyPaymentHandler(req);
@@ -520,15 +440,14 @@ async function runTestSuite() {
   }
 
   // --------------------------------------------------------------------------
-  // TEST 19: Database failure fallback
+  // TEST 19: Without Supabase settings (development/tests) the store runs in memory
   // --------------------------------------------------------------------------
   try {
-    const all = memoryStore.getDonations();
-    const stats = memoryStore.getStats();
-    const passed = all.length > 0 && typeof stats.totalVerifiedAmount === "number";
-    recordTest(19, "Database fallback persistence", passed, `Resilient store retains ${all.length} donations, stats: ₹${stats.totalVerifiedAmount} verified`);
+    const kind = getDonationStore().kind;
+    const kept = await getDonationStore().find({ reference: testDonationRef });
+    recordTest(19, "In-memory store in development", kind === "memory" && Boolean(kept), `backend: ${kind}, record kept between calls: ${Boolean(kept)}`);
   } catch (err: unknown) {
-    recordTest(19, "Database fallback persistence", false, (err as Error).message);
+    recordTest(19, "In-memory store in development", false, (err as Error).message);
   }
 
   // --------------------------------------------------------------------------
@@ -595,12 +514,7 @@ async function runTestSuite() {
   // TEST 22: Webhook dedup when event ID comes only from the header
   // --------------------------------------------------------------------------
   try {
-    memoryStore.addDonation({
-      donationReference: "DRF-HDR-22", internalId: "DRF-HDR-22", donorName: "Header Donor",
-      donorEmail: "h@example.com", amount: 500, amountPaise: 50000, currency: "INR", frequency: "one_time",
-      paymentProvider: "razorpay", razorpayOrderId: "order_hdr_22", providerOrderId: "order_hdr_22",
-      status: "pending", paymentStatus: "pending", campaign: "Test", isTaxReceiptRequested: false,
-    });
+    await seed("DRF-HDR-22", { amount: 500, amountPaise: 50000, razorpayOrderId: "order_hdr_22" });
     const evt = { event: "payment.failed", payload: { payment: { entity: { id: "pay_hdr_22", order_id: "order_hdr_22", amount: 50000 } } } };
     const first = await sendWebhook(evt, "evt_hdr_22");
     const second = await sendWebhook(evt, "evt_hdr_22");
@@ -614,12 +528,7 @@ async function runTestSuite() {
   // TEST 23: A late capture event cannot resurrect a refunded donation
   // --------------------------------------------------------------------------
   try {
-    memoryStore.addDonation({
-      donationReference: "DRF-REF-23", internalId: "DRF-REF-23", donorName: "Refund Donor",
-      donorEmail: "r@example.com", amount: 700, amountPaise: 70000, currency: "INR", frequency: "one_time",
-      paymentProvider: "razorpay", razorpayOrderId: "order_ref_23", providerOrderId: "order_ref_23",
-      status: "captured", paymentStatus: "successful", campaign: "Test", isTaxReceiptRequested: false,
-    });
+    await seed("DRF-REF-23", { amount: 700, amountPaise: 70000, razorpayOrderId: "order_ref_23", status: "captured" });
     await sendWebhook(
       { event: "refund.processed", payload: { payment: { entity: { id: "pay_ref_23", order_id: "order_ref_23", amount: 70000, amount_refunded: 70000 } } } },
       "evt_ref_23_refund"
@@ -628,7 +537,7 @@ async function runTestSuite() {
       { event: "payment.captured", payload: { payment: { entity: { id: "pay_ref_23", order_id: "order_ref_23", amount: 70000 } } } },
       "evt_ref_23_late_capture"
     );
-    const d = memoryStore.findDonationByReference("DRF-REF-23");
+    const d = await store.find({ reference: "DRF-REF-23" });
     recordTest(23, "Refunded donation stays refunded after late capture", d?.status === "refunded", `final status: ${d?.status}`);
   } catch (err: unknown) {
     recordTest(23, "Refunded donation stays refunded after late capture", false, (err as Error).message);
@@ -638,17 +547,12 @@ async function runTestSuite() {
   // TEST 24: Partial refund keeps the donation captured
   // --------------------------------------------------------------------------
   try {
-    memoryStore.addDonation({
-      donationReference: "DRF-PART-24", internalId: "DRF-PART-24", donorName: "Partial Donor",
-      donorEmail: "p@example.com", amount: 1000, amountPaise: 100000, currency: "INR", frequency: "one_time",
-      paymentProvider: "razorpay", razorpayOrderId: "order_part_24", providerOrderId: "order_part_24",
-      status: "captured", paymentStatus: "successful", campaign: "Test", isTaxReceiptRequested: false,
-    });
+    await seed("DRF-PART-24", { razorpayOrderId: "order_part_24", status: "captured" });
     await sendWebhook(
       { event: "refund.processed", payload: { payment: { entity: { id: "pay_part_24", order_id: "order_part_24", amount: 100000, amount_refunded: 30000 } } } },
       "evt_part_24"
     );
-    const d = memoryStore.findDonationByReference("DRF-PART-24");
+    const d = await store.find({ reference: "DRF-PART-24" });
     recordTest(24, "Partial refund keeps donation captured", d?.status === "captured", `final status: ${d?.status}`);
   } catch (err: unknown) {
     recordTest(24, "Partial refund keeps donation captured", false, (err as Error).message);
@@ -673,13 +577,17 @@ async function runTestSuite() {
   }
 
   // --------------------------------------------------------------------------
-  // TEST 26: Production without MONGODB_URI fails loudly instead of using memory
+  // TEST 26: Production without Supabase settings fails loudly instead of using memory
   // --------------------------------------------------------------------------
   try {
     const savedEnv = process.env.NODE_ENV;
-    const savedUri = process.env.MONGODB_URI;
+    const savedUrl = process.env.SUPABASE_URL;
+    const savedKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const savedMem = process.env.ALLOW_MEMORY_STORE;
     (process.env as Record<string, string>).NODE_ENV = "production";
-    process.env.MONGODB_URI = "";
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.ALLOW_MEMORY_STORE;
     const res = await createOrderHandler(
       new NextRequest("http://localhost:3000/api/donations/create-order", {
         method: "POST",
@@ -689,8 +597,10 @@ async function runTestSuite() {
     );
     const body = await res.json();
     restoreEnv("NODE_ENV", savedEnv);
-    restoreEnv("MONGODB_URI", savedUri);
-    const leaks = JSON.stringify(body).includes("MONGODB");
+    restoreEnv("SUPABASE_URL", savedUrl);
+    restoreEnv("SUPABASE_SERVICE_ROLE_KEY", savedKey);
+    restoreEnv("ALLOW_MEMORY_STORE", savedMem);
+    const leaks = /SUPABASE|ALLOW_MEMORY_STORE/.test(JSON.stringify(body));
     recordTest(26, "Production without database fails loudly", res.status === 500 && !leaks, `HTTP ${res.status}, leaks config: ${leaks}`);
   } catch (err: unknown) {
     recordTest(26, "Production without database fails loudly", false, (err as Error).message);

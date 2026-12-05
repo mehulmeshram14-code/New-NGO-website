@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { VerifyPaymentSchema } from "@/lib/validation";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
-import { connectToDatabase } from "@/lib/db";
-import Donation from "@/lib/models/Donation";
-import memoryStore from "@/lib/memoryStore";
+import { getDonationStore, type Donation } from "@/lib/donationStore";
 import {
   captureAuthorizedPayment,
   getRazorpayCredentials,
@@ -13,10 +11,20 @@ import {
 } from "@/lib/razorpay";
 import { getCampaign } from "@/data/campaigns";
 
-/** Campaign details for the receipt, from the stored record (never from the request). */
-function campaignFields(donation: { campaignId?: string }) {
+const THANK_YOU_MESSAGE = "Thank you for supporting Deep Roots Foundation. Your donation has been successfully received.";
+
+/** Receipt fields for the thank-you page, from the stored record (never from the request). */
+function receiptFields(donation: Donation) {
   const campaign = getCampaign(donation.campaignId);
-  return { campaignId: campaign.id, campaign: campaign.name };
+  return {
+    donationReference: donation.reference,
+    amount: donation.amount,
+    amountPaise: donation.amountPaise,
+    currency: donation.currency || "INR",
+    donorName: donation.donorName,
+    campaignId: campaign.id,
+    campaign: campaign.name,
+  };
 }
 
 export async function POST(req: NextRequest) {
@@ -36,291 +44,141 @@ export async function POST(req: NextRequest) {
     try {
       rawBody = await req.json();
     } catch {
-      return NextResponse.json(
-        { success: false, error: "Malformed JSON payload in request." },
-        { status: 400 }
-      );
+      return NextResponse.json({ success: false, error: "Malformed JSON payload in request." }, { status: 400 });
     }
 
     const parsed = VerifyPaymentSchema.safeParse(rawBody);
     if (!parsed.success) {
       return NextResponse.json(
-        {
-          success: false,
-          error: "Invalid payment verification parameters.",
-          details: parsed.error.issues[0]?.message,
-        },
+        { success: false, error: "Invalid payment verification parameters.", details: parsed.error.issues[0]?.message },
         { status: 400 }
       );
     }
 
-    const {
-      donationReference,
-      internalId,
-      razorpay_order_id,
-      razorpay_payment_id,
-      razorpay_signature,
-    } = parsed.data;
+    const { donationReference, internalId, razorpay_order_id, razorpay_payment_id, razorpay_signature } = parsed.data;
 
-    const reference = donationReference || internalId;
-
-    // 3. Retrieve Internal Donation Record
-    const db = await connectToDatabase();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let existingDonation: any = null;
-
-    if (db) {
-      if (reference) {
-        existingDonation = await Donation.findOne({
-          $or: [
-            { donationReference: reference },
-            { internalId: reference },
-            { razorpayOrderId: razorpay_order_id },
-            { providerOrderId: razorpay_order_id },
-          ],
-        });
-      } else {
-        existingDonation = await Donation.findOne({
-          $or: [
-            { razorpayOrderId: razorpay_order_id },
-            { providerOrderId: razorpay_order_id },
-          ],
-        });
-      }
-    } else {
-      if (reference) {
-        existingDonation =
-          memoryStore.findDonationByReference(reference) ||
-          memoryStore.findDonationByOrderId(razorpay_order_id);
-      } else {
-        existingDonation = memoryStore.findDonationByOrderId(razorpay_order_id);
-      }
+    // 3. Find the donation created by create-order.
+    const store = getDonationStore();
+    const donation = await store.find({ reference: donationReference || internalId, orderId: razorpay_order_id });
+    if (!donation) {
+      return NextResponse.json({ success: false, error: "No matching donation record found for this order." }, { status: 404 });
     }
 
-    if (!existingDonation) {
-      return NextResponse.json(
-        { success: false, error: "No matching donation record found for this order." },
-        { status: 404 }
-      );
+    // 4. The Razorpay order must be the one created for this donation.
+    if (donation.razorpayOrderId !== razorpay_order_id) {
+      console.warn(`Order mismatch: donation expects ${donation.razorpayOrderId}, received ${razorpay_order_id}`);
+      return NextResponse.json({ success: false, error: "Payment verification failed: order ID mismatch." }, { status: 400 });
     }
 
-    // 4. Validate that the Razorpay Order ID belongs to this donation
-    const expectedOrderId = existingDonation.razorpayOrderId || existingDonation.providerOrderId;
-    if (expectedOrderId && expectedOrderId !== razorpay_order_id) {
-      console.warn(
-        `Order mismatch: donation expects ${expectedOrderId}, received ${razorpay_order_id}`
-      );
-      return NextResponse.json(
-        { success: false, error: "Payment verification failed: order ID mismatch." },
-        { status: 400 }
-      );
-    }
-
-    // 5. Cryptographic Signature Verification.
-    // Must run before anything returns donation details, otherwise anyone who
-    // knows an order ID could read the donor's name and payment information.
+    // 5. Cryptographic signature check. Must run before anything returns donation details,
+    // otherwise anyone who knows an order ID could read the donor's name and payment information.
     const { keySecret, isConfigured } = getRazorpayCredentials();
-
     let isSignatureValid = false;
-
     if (isConfigured && keySecret) {
-      isSignatureValid = verifyRazorpayPaymentSignature(
-        razorpay_order_id,
-        razorpay_payment_id,
-        razorpay_signature,
-        keySecret
-      );
+      isSignatureValid = verifyRazorpayPaymentSignature(razorpay_order_id, razorpay_payment_id, razorpay_signature, keySecret);
     } else if (isPaymentSimulationAllowed()) {
       isSignatureValid = razorpay_signature === `sig_test_${razorpay_order_id.slice(-6)}`;
     }
-
     if (!isSignatureValid) {
       console.warn(`Invalid Razorpay payment signature for order ${razorpay_order_id}`);
       return NextResponse.json(
-        {
-          success: false,
-          error: "Invalid cryptographic payment signature. Transaction could not be verified.",
-        },
+        { success: false, error: "Invalid cryptographic payment signature. Transaction could not be verified." },
         { status: 400 }
       );
     }
 
     // 6. Idempotency: a repeat of an already-verified payment returns the confirmation.
-    if (existingDonation.status === "captured" || existingDonation.paymentStatus === "successful") {
+    if (donation.status === "captured") {
       return NextResponse.json({
         success: true,
         alreadyVerified: true,
         status: "captured",
-        donationReference: existingDonation.donationReference || existingDonation.internalId,
         orderId: razorpay_order_id,
-        paymentId: existingDonation.razorpayPaymentId || razorpay_payment_id,
-        amount: existingDonation.amount,
-        amountPaise: existingDonation.amountPaise,
-        currency: existingDonation.currency || "INR",
-        donorName: existingDonation.donorName,
-        ...campaignFields(existingDonation),
-        capturedAt: existingDonation.capturedAt ? new Date(existingDonation.capturedAt).toISOString() : undefined,
-        message: "Thank you for supporting Deep Roots Foundation. Your donation has been successfully received.",
+        paymentId: donation.razorpayPaymentId || razorpay_payment_id,
+        ...receiptFields(donation),
+        capturedAt: donation.capturedAt ?? undefined,
+        message: THANK_YOU_MESSAGE,
       });
     }
 
-    // 7. Server-Side Payment Status Confirmation via Razorpay API
-    let paymentStatusFromGateway = "captured";
-
+    // 7. Confirm the payment with Razorpay's API: right order, currency and amount.
+    let gatewayStatus = "captured"; // simulation mode only
     if (isConfigured) {
       try {
         const razorpay = getRazorpayClient();
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const payment: any = await razorpay.payments.fetch(razorpay_payment_id);
+        if (!payment) throw new Error("Unable to retrieve payment details from Razorpay API.");
 
-        if (!payment) {
-          throw new Error("Unable to retrieve payment details from Razorpay API.");
-        }
-
-        // Verify order ID matches
         if (payment.order_id && payment.order_id !== razorpay_order_id) {
           return NextResponse.json(
             { success: false, error: "Payment does not match the expected order on the gateway." },
             { status: 400 }
           );
         }
-
-        // Verify currency matches
         if (payment.currency && payment.currency.toUpperCase() !== "INR") {
-          return NextResponse.json(
-            { success: false, error: "Payment currency mismatch." },
-            { status: 400 }
-          );
+          return NextResponse.json({ success: false, error: "Payment currency mismatch." }, { status: 400 });
         }
-
-        // Verify amount in paise matches
-        const expectedPaise = existingDonation.amountPaise || Math.round(existingDonation.amount * 100);
-        if (Number(payment.amount) !== expectedPaise) {
-          console.warn(
-            `Amount mismatch: expected ${expectedPaise} paise, received ${payment.amount} paise`
-          );
+        if (Number(payment.amount) !== donation.amountPaise) {
+          console.warn(`Amount mismatch: expected ${donation.amountPaise} paise, received ${payment.amount} paise`);
           return NextResponse.json(
             { success: false, error: "Payment amount does not match expected donation amount." },
             { status: 400 }
           );
         }
 
-        paymentStatusFromGateway = payment.status; // e.g. 'captured', 'authorized', 'failed'
-
+        gatewayStatus = payment.status; // 'captured' | 'authorized' | 'failed' …
         // Capture it ourselves rather than relying on the account's auto-capture
         // setting; uncaptured payments are auto-refunded by Razorpay.
-        if (paymentStatusFromGateway === "authorized") {
-          paymentStatusFromGateway = await captureAuthorizedPayment(razorpay_payment_id, expectedPaise);
+        if (gatewayStatus === "authorized") {
+          gatewayStatus = await captureAuthorizedPayment(razorpay_payment_id, donation.amountPaise);
         }
       } catch (apiErr: unknown) {
         console.error("Razorpay payments.fetch error:", (apiErr as Error)?.message || apiErr);
         return NextResponse.json(
-          {
-            success: false,
-            error: "Unable to confirm payment status with gateway. Please contact support.",
-          },
+          { success: false, error: "Unable to confirm payment status with gateway. Please contact support." },
           { status: 502 }
         );
       }
     }
 
-    // 8. Handle Gateway Payment Status (captured vs authorized vs failed)
-    const finalCapturedDate = new Date();
-
-    if (paymentStatusFromGateway === "captured") {
-      // Payment is confirmed captured
-      if (db) {
-        await Donation.updateOne(
-          { _id: existingDonation._id },
-          {
-            $set: {
-              status: "captured",
-              paymentStatus: "successful",
-              razorpayPaymentId: razorpay_payment_id,
-              providerPaymentId: razorpay_payment_id,
-              capturedAt: finalCapturedDate,
-              verifiedAt: finalCapturedDate,
-              verifiedBy: "Razorpay Signature & Capture API",
-            },
-          }
-        );
-      } else {
-        memoryStore.markPaymentCaptured(
-          existingDonation.donationReference,
-          razorpay_payment_id,
-          "Razorpay Signature & Capture API"
-        );
-      }
-
+    // 8. Record the outcome.
+    if (gatewayStatus === "captured") {
+      const capturedAt = new Date().toISOString();
+      await store.update(donation.reference, {
+        status: "captured",
+        razorpayPaymentId: razorpay_payment_id,
+        capturedAt,
+        verifiedBy: "Razorpay signature + payments API",
+      });
       return NextResponse.json({
         success: true,
         status: "captured",
-        donationReference: existingDonation.donationReference || existingDonation.internalId,
         orderId: razorpay_order_id,
         paymentId: razorpay_payment_id,
-        amount: existingDonation.amount,
-        amountPaise: existingDonation.amountPaise,
-        currency: existingDonation.currency || "INR",
-        donorName: existingDonation.donorName,
-        ...campaignFields(existingDonation),
-        capturedAt: finalCapturedDate.toISOString(),
-        message: "Thank you for supporting Deep Roots Foundation. Your donation has been successfully received.",
+        ...receiptFields(donation),
+        capturedAt,
+        message: THANK_YOU_MESSAGE,
       });
-    } else if (paymentStatusFromGateway === "authorized") {
-      // Payment is authorized but not yet captured
-      if (db) {
-        await Donation.updateOne(
-          { _id: existingDonation._id },
-          {
-            $set: {
-              status: "authorized",
-              paymentStatus: "pending",
-              razorpayPaymentId: razorpay_payment_id,
-              providerPaymentId: razorpay_payment_id,
-            },
-          }
-        );
-      } else {
-        existingDonation.status = "authorized";
-        existingDonation.razorpayPaymentId = razorpay_payment_id;
-      }
+    }
 
+    if (gatewayStatus === "authorized") {
+      await store.update(donation.reference, { status: "authorized", razorpayPaymentId: razorpay_payment_id });
       return NextResponse.json({
         success: false,
         pending: true,
         status: "authorized",
-        donationReference: existingDonation.donationReference || existingDonation.internalId,
-        amount: existingDonation.amount,
-        donorName: existingDonation.donorName,
-        ...campaignFields(existingDonation),
-        message: "Your payment has been authorized by your bank, but confirmation is pending settlement. Please check back shortly.",
+        ...receiptFields(donation),
+        message:
+          "Your payment has been authorized by your bank, but confirmation is pending settlement. Please check back shortly.",
       });
-    } else {
-      // Payment failed or cancelled
-      if (db) {
-        await Donation.updateOne(
-          { _id: existingDonation._id },
-          {
-            $set: {
-              status: "failed",
-              paymentStatus: "failed",
-              razorpayPaymentId: razorpay_payment_id,
-            },
-          }
-        );
-      } else {
-        memoryStore.updateDonationStatus(existingDonation.donationReference, "failed");
-      }
-
-      return NextResponse.json(
-        {
-          success: false,
-          status: "failed",
-          error: "Payment could not be completed or was declined by the bank.",
-        },
-        { status: 400 }
-      );
     }
+
+    await store.update(donation.reference, { status: "failed", razorpayPaymentId: razorpay_payment_id });
+    return NextResponse.json(
+      { success: false, status: "failed", error: "Payment could not be completed or was declined by the bank." },
+      { status: 400 }
+    );
   } catch (error) {
     console.error("Critical error in verify-payment API:", error);
     return NextResponse.json(

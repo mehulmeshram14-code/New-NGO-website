@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { CreateDonationOrderSchema } from "@/lib/validation";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
-import { connectToDatabase } from "@/lib/db";
-import Donation from "@/lib/models/Donation";
-import memoryStore from "@/lib/memoryStore";
+import { getDonationStore } from "@/lib/donationStore";
 import { getRazorpayCredentials, getRazorpayClient, isPaymentSimulationAllowed } from "@/lib/razorpay";
 import crypto from "crypto";
 import { getCampaign } from "@/data/campaigns";
@@ -56,9 +54,9 @@ export async function POST(req: NextRequest) {
     const timestampToken = Date.now().toString(36).toUpperCase();
     const donationReference = `DRF-ORD-${timestampToken}-${randomHex}`;
 
-    // Connect to storage BEFORE creating a gateway order, so a database outage
+    // Resolve storage BEFORE creating a gateway order, so a misconfigured database
     // fails here instead of after the donor has been sent to checkout.
-    const db = await connectToDatabase();
+    const store = getDonationStore();
 
     // 5. Razorpay Live Configuration Check
     const { keyId, isConfigured, mode } = getRazorpayCredentials();
@@ -78,6 +76,7 @@ export async function POST(req: NextRequest) {
             donorEmail: data.donorEmail || "",
             donorPhone: data.donorPhone,
             campaign: campaign.name,
+            campaignId: campaign.id,
           },
         });
 
@@ -113,50 +112,19 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 6. Record pending donation (MongoDB, or the in-memory store in local development)
-    if (db) {
-      await Donation.create({
-        donationReference,
-        internalId: donationReference,
-        donorName: data.donorName,
-        donorEmail: data.donorEmail || "",
-        donorPhone: data.donorPhone,
-        donorPan: data.donorPan,
-        amount: data.amount,
-        amountPaise,
-        currency: "INR",
-        frequency: data.frequency,
-        paymentProvider: "razorpay",
-        razorpayOrderId: providerOrderId,
-        providerOrderId: providerOrderId,
-        status: "pending",
-        paymentStatus: "pending",
-        campaign: campaign.name,
-        campaignId: campaign.id,
-        isTaxReceiptRequested: data.isTaxReceiptRequested,
-      });
-    } else {
-      memoryStore.addDonation({
-        donationReference,
-        internalId: donationReference,
-        donorName: data.donorName,
-        donorEmail: data.donorEmail || "",
-        donorPhone: data.donorPhone,
-        donorPan: data.donorPan,
-        amount: data.amount,
-        amountPaise,
-        currency: "INR",
-        frequency: data.frequency,
-        paymentProvider: "razorpay",
-        razorpayOrderId: providerOrderId,
-        providerOrderId: providerOrderId,
-        status: "pending",
-        paymentStatus: "pending",
-        campaign: campaign.name,
-        campaignId: campaign.id,
-        isTaxReceiptRequested: data.isTaxReceiptRequested,
-      });
-    }
+    // 6. Record the pending donation (Supabase, or memory in development)
+    await store.create({
+      reference: donationReference,
+      campaignId: campaign.id,
+      campaignName: campaign.name,
+      donorName: data.donorName,
+      donorPhone: data.donorPhone,
+      donorEmail: data.donorEmail || null,
+      amount: data.amount,
+      amountPaise,
+      currency: "INR",
+      razorpayOrderId: providerOrderId,
+    });
 
     // 7. Return safe checkout information to the frontend
     return NextResponse.json({

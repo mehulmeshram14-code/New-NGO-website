@@ -8,16 +8,17 @@
     "start": "next start",
     "lint": "eslint",
     "test": "tsx scripts/test-payments.ts",
-    "deploy": "bash deploy/deploy.sh"
+    "deploy": "bash deploy/deploy.sh",
+    "check:supabase": "tsx scripts/check-supabase.ts"
   },
   "dependencies": {
     "@next/third-parties": "^16.4.5",
+    "@supabase/supabase-js": "^2.119.2",
     "@svg-maps/india": "^2.0.0",
     "canvas-confetti": "^1.9.4",
     "clsx": "^2.1.1",
     "framer-motion": "^13.4.2",
     "lucide-react": "^1.47.0",
-    "mongoose": "^9.10.4",
     "next": "^16.4.5",
     "razorpay": "^2.9.8",
     "react": "19.2.8",

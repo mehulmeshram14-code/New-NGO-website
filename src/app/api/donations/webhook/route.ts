@@ -1,22 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { connectToDatabase } from "@/lib/db";
-import Donation from "@/lib/models/Donation";
-import WebhookEvent from "@/lib/models/WebhookEvent";
-import memoryStore from "@/lib/memoryStore";
-import {
-  captureAuthorizedPayment,
-  getRazorpayCredentials,
-  verifyRazorpayWebhookSignature,
-} from "@/lib/razorpay";
-
-type DonationStatus = "pending" | "authorized" | "captured" | "failed" | "refunded";
-type PaymentStatus = "pending" | "successful" | "failed" | "refunded";
+import { getDonationStore, type DonationUpdate } from "@/lib/donationStore";
+import { captureAuthorizedPayment, getRazorpayCredentials, verifyRazorpayWebhookSignature } from "@/lib/razorpay";
 
 const ok = (body: Record<string, unknown> = {}) => NextResponse.json({ success: true, ...body });
-
-function isDuplicateKeyError(err: unknown): boolean {
-  return typeof err === "object" && err !== null && (err as { code?: number }).code === 11000;
-}
 
 export async function POST(req: NextRequest) {
   try {
@@ -29,7 +15,6 @@ export async function POST(req: NextRequest) {
       console.warn("Webhook rejected: missing signature or webhook secret configuration.");
       return NextResponse.json({ success: false, error: "Unauthorized webhook request." }, { status: 401 });
     }
-
     if (!verifyRazorpayWebhookSignature(rawBody, signature, webhookSecret)) {
       console.warn("Webhook signature mismatch detected. Request rejected.");
       return NextResponse.json({ success: false, error: "Invalid cryptographic webhook signature." }, { status: 400 });
@@ -51,6 +36,9 @@ export async function POST(req: NextRequest) {
     const orderId: string | undefined = paymentEntity?.order_id || orderEntity?.id;
     const paymentId: string | undefined = paymentEntity?.id || refundEntity?.payment_id;
     const amountInPaise: number | undefined = paymentEntity?.amount ?? orderEntity?.amount;
+    // Receipt reference: the order's `receipt`, or the notes the checkout attached.
+    const reference: string | undefined =
+      orderEntity?.receipt || paymentEntity?.notes?.donationReference || orderEntity?.notes?.donationReference;
 
     // 2. Deduplicate. Razorpay sends the unique event ID in the `x-razorpay-event-id`
     // header (it is not in the body). The fallback is deterministic so that retries
@@ -60,143 +48,69 @@ export async function POST(req: NextRequest) {
       payload.event_id ||
       `evt_${event}_${paymentId || orderId || "unknown"}_${payload.created_at ?? ""}`;
 
-    // Throws (=> 500 => Razorpay retries) if a configured database is unreachable.
-    const db = await connectToDatabase();
-
-    const alreadyProcessed = db
-      ? Boolean(await WebhookEvent.exists({ eventId }))
-      : memoryStore.isWebhookEventProcessed(eventId);
-    if (alreadyProcessed) {
+    // Throws (=> 500 => Razorpay retries later) if the database is unavailable.
+    const store = getDonationStore();
+    if (await store.hasEvent(eventId)) {
       return ok({ status: "already_processed", message: "Event already processed." });
     }
 
-    // 3. Find the donation this event belongs to.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let donation: any = null;
-    if (orderId || paymentId) {
-      const notesRef: string | undefined = paymentEntity?.notes?.donationReference;
-      if (db) {
-        donation = await Donation.findOne({
-          $or: [
-            ...(orderId ? [{ razorpayOrderId: orderId }, { providerOrderId: orderId }] : []),
-            ...(paymentId ? [{ razorpayPaymentId: paymentId }, { providerPaymentId: paymentId }] : []),
-            ...(notesRef ? [{ donationReference: notesRef }] : []),
-          ],
-        });
-      } else {
-        donation =
-          (orderId ? memoryStore.findDonationByOrderId(orderId) : null) ||
-          (paymentId ? memoryStore.findDonationByPaymentId(paymentId) : null) ||
-          (notesRef ? memoryStore.findDonationByReference(notesRef) : null);
-      }
-    }
-
+    // 3. Apply the event to the donation it belongs to.
+    const donation = await store.find({ reference, orderId, paymentId });
     if (donation) {
-      const isCaptured = donation.status === "captured" || donation.paymentStatus === "successful";
-      const isRefunded = donation.status === "refunded" || donation.paymentStatus === "refunded";
-      const expectedPaise: number = donation.amountPaise || Math.round(donation.amount * 100);
-
-      const setStatus = async (
-        status: DonationStatus,
-        paymentStatus: PaymentStatus | undefined,
-        extra: Record<string, unknown> = {},
-        verifiedBy?: string
-      ) => {
-        if (db) {
-          await Donation.updateOne(
-            { _id: donation._id },
-            { $set: { status, ...(paymentStatus ? { paymentStatus } : {}), ...extra } }
-          );
-        } else if (status === "captured") {
-          memoryStore.markPaymentCaptured(
-            donation.donationReference,
-            paymentId || donation.razorpayPaymentId || "pay_webhook",
-            verifiedBy || "Razorpay Webhook"
-          );
-        } else {
-          memoryStore.updateDonationStatus(donation.donationReference, status);
-        }
-      };
-
-      const markCaptured = (verifiedBy: string) => {
-        const capturedAt = paymentEntity?.created_at ? new Date(paymentEntity.created_at * 1000) : new Date();
-        return setStatus(
-          "captured",
-          "successful",
-          {
-            razorpayPaymentId: paymentId || donation.razorpayPaymentId,
-            providerPaymentId: paymentId || donation.providerPaymentId,
-            capturedAt: donation.capturedAt || capturedAt,
-            verifiedAt: donation.verifiedAt || new Date(),
-            verifiedBy,
-          },
-          verifiedBy
-        );
-      };
+      const isCaptured = donation.status === "captured";
+      const isRefunded = donation.status === "refunded";
+      const set = (patch: DonationUpdate) => store.update(donation.reference, patch);
+      const markCaptured = (verifiedBy: string) =>
+        set({
+          status: "captured",
+          razorpayPaymentId: paymentId || donation.razorpayPaymentId,
+          capturedAt:
+            donation.capturedAt ||
+            (paymentEntity?.created_at ? new Date(paymentEntity.created_at * 1000) : new Date()).toISOString(),
+          verifiedBy,
+        });
 
       switch (event) {
         case "payment.captured":
         case "order.paid":
           // A refund is final: a late or retried capture event must not resurrect it.
-          if (!isRefunded && !isCaptured) {
-            await markCaptured(`Razorpay Webhook (${event})`);
-          }
+          if (!isRefunded && !isCaptured) await markCaptured(`Razorpay webhook (${event})`);
           break;
 
         case "payment.authorized":
           if (!isCaptured && !isRefunded) {
             // Covers donors who closed the browser before /verify-payment ran:
             // capture here so the payment is not auto-refunded.
-            if (isConfigured && paymentId && Number(amountInPaise) === expectedPaise) {
-              const status = await captureAuthorizedPayment(paymentId, expectedPaise);
+            if (isConfigured && paymentId && Number(amountInPaise) === donation.amountPaise) {
+              const status = await captureAuthorizedPayment(paymentId, donation.amountPaise);
               if (status === "captured") {
-                await markCaptured("Razorpay Webhook (payment.authorized → captured)");
+                await markCaptured("Razorpay webhook (payment.authorized → captured)");
                 break;
               }
             }
-            await setStatus("authorized", undefined, {
-              razorpayPaymentId: paymentId || donation.razorpayPaymentId,
-              providerPaymentId: paymentId || donation.providerPaymentId,
-            });
+            await set({ status: "authorized", razorpayPaymentId: paymentId || donation.razorpayPaymentId });
           }
           break;
 
         case "payment.failed":
           // A delayed failure for an earlier attempt must not overwrite a capture.
           if (!isCaptured && !isRefunded) {
-            await setStatus("failed", "failed", { razorpayPaymentId: paymentId || donation.razorpayPaymentId });
+            await set({ status: "failed", razorpayPaymentId: paymentId || donation.razorpayPaymentId });
           }
           break;
 
         case "refund.processed": {
           // Only a full refund marks the donation refunded; partial refunds keep it captured.
           const refundedPaise = Number(paymentEntity?.amount_refunded ?? refundEntity?.amount ?? 0);
-          if (refundedPaise >= expectedPaise) {
-            await setStatus("refunded", "refunded");
-          }
+          if (refundedPaise >= donation.amountPaise) await set({ status: "refunded" });
           break;
         }
       }
     }
 
     // 4. Record the event so redeliveries are acknowledged without reprocessing.
-    if (db) {
-      try {
-        await WebhookEvent.create({
-          eventId,
-          eventType: event,
-          orderId,
-          paymentId,
-          processedAt: new Date(),
-          payload: { event, orderId, paymentId, amountInPaise },
-        });
-      } catch (err) {
-        // Two deliveries of the same event raced; the updates above are idempotent.
-        if (!isDuplicateKeyError(err)) throw err;
-      }
-    } else {
-      memoryStore.recordWebhookEvent(eventId, { eventType: event, orderId, paymentId });
-    }
+    // recordEvent returns false if two deliveries raced; the updates above are idempotent.
+    await store.recordEvent({ eventId, eventType: event, razorpayOrderId: orderId, razorpayPaymentId: paymentId });
 
     return ok({ received: true });
   } catch (error) {
