@@ -1,7 +1,6 @@
 import { COST_PER_MEAL, formatINR, MAX_DONATION, MIN_DONATION } from "@/data/donation";
 
 export const ELDER_CAMPAIGN_PATH = "/campaign/no-elder-sleeps-hungry";
-const BENEFICIARIES = "/campaign/hunger-free/beneficiaries";
 
 /**
  * Copy for /campaign/no-elder-sleeps-hungry, from the "No Elder Sleeps Hungry" landing
@@ -58,13 +57,6 @@ export const elderCampaign = {
     eyebrow: "Faces of the seva",
     title: "These aren't numbers. They're Aaji and Ajoba.",
     description: `Meet some of the elders who get a warm meal from us every day in Amravati. Your ${formatINR(COST_PER_MEAL)} keeps their plate full tomorrow.`,
-    label: "Elder Daily Food Seva · Amravati",
-    people: [
-      { name: "Saraswati Shantaram Maske", age: 80, src: `${BENEFICIARIES}/image3.jpeg` },
-      { name: "Lilabai Kisanrao Tambatkar", age: 80, src: `${BENEFICIARIES}/image8.jpeg` },
-      { name: "Sahebrao Wathodkar", age: 75, src: `${BENEFICIARIES}/image17.jpeg` },
-      { name: "Godavari Prabhakar Gadave", age: 75, src: `${BENEFICIARIES}/image12.jpeg` },
-    ],
   },
 
   donate: {

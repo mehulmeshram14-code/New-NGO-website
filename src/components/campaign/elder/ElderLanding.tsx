@@ -4,7 +4,9 @@ import { Check, Heart, House, MessageCircle } from "lucide-react";
 import { DonateButton } from "@/components/donation/DonateButton";
 import { DonationCard } from "@/components/donation/DonationCard";
 import { EmailText } from "@/components/ui/EmailText";
+import { BeneficiaryGallery } from "@/components/campaign/BeneficiaryGallery";
 import { elderCampaign as copy } from "@/data/elderCampaign";
+import { hungerFreeCampaign } from "@/data/hungerFreeCampaign";
 import { formatINR, mealsFor, MIN_DONATION } from "@/data/donation";
 import { siteConfig } from "@/data/siteConfig";
 
@@ -156,6 +158,11 @@ export function ElderWhyElders() {
   );
 }
 
+// Field photos shared with the Hunger Free page, oldest elders first (unnamed photos last).
+const facesPhotos = [...hungerFreeCampaign.beneficiaries.rowOne, ...hungerFreeCampaign.beneficiaries.rowTwo].sort(
+  (a, b) => (b.age ?? 0) - (a.age ?? 0)
+);
+
 export function ElderFaces() {
   const { faces } = copy;
   return (
@@ -164,27 +171,9 @@ export function ElderFaces() {
         <p className={eyebrowLight}>{faces.eyebrow}</p>
         <h2 className={`mt-3 max-w-2xl ${headingLight}`}>{faces.title}</h2>
         <p className="mt-4 max-w-2xl leading-relaxed text-charcoal/80">{faces.description}</p>
-        <ul className="mt-10 grid grid-cols-2 gap-4 lg:grid-cols-4">
-          {faces.people.map((person) => (
-            <li key={person.name} className="overflow-hidden rounded-2xl border border-sand">
-              <div className="relative aspect-[4/3] bg-sand">
-                <Image
-                  src={person.src}
-                  alt={`${person.name}, ${person.age}`}
-                  fill
-                  sizes="(min-width: 1024px) 22vw, 45vw"
-                  className="object-cover object-top"
-                />
-              </div>
-              <div className="p-4">
-                <p className="font-bold leading-snug text-charcoal">
-                  {person.name}, {person.age}
-                </p>
-                <p className="mt-1 text-xs text-muted">{faces.label}</p>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <div className="mt-10">
+          <BeneficiaryGallery photos={facesPhotos} />
+        </div>
       </div>
     </section>
   );
