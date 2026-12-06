@@ -5,7 +5,7 @@ import { DonateButton } from "@/components/donation/DonateButton";
 import { DonationCard } from "@/components/donation/DonationCard";
 import { EmailText } from "@/components/ui/EmailText";
 import { elderCampaign as copy } from "@/data/elderCampaign";
-import { formatINR, mealsFor } from "@/data/donation";
+import { formatINR, mealsFor, MIN_DONATION } from "@/data/donation";
 import { siteConfig } from "@/data/siteConfig";
 
 /*
@@ -291,7 +291,7 @@ export function ElderFinalCta() {
       <div className="mx-auto max-w-3xl px-4 sm:px-6">
         <h2 className="font-serif text-3xl leading-tight text-white md:text-4xl">{finalCta.title}</h2>
         <DonateButton
-          amount={50}
+          amount={MIN_DONATION}
           className="mt-8 inline-flex rounded-full bg-white px-7 py-3.5 font-bold text-primary-brown transition-colors hover:bg-ivory focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-primary-brown"
         >
           {finalCta.button}

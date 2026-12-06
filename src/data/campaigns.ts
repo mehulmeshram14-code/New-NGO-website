@@ -104,7 +104,7 @@ export const campaigns: Record<CampaignId, Campaign> = {
     defaultAmount: 1000,
     card: {
       detailedLevels: true,
-      customPlaceholder: "Even ₹50 feeds one elder tonight",
+      customPlaceholder: "Any amount from ₹500",
       continueLabel: (amount) => `Donate ${formatINR(amount)} · Feed ${mealsFor(amount).toLocaleString("en-IN")} meals`,
       footnote: "80G approval applied for. You'll receive a donation acknowledgement.",
       accent: "green",

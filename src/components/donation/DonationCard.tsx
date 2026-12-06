@@ -58,7 +58,7 @@ export function DonationCard({ className }: DonationCardProps) {
 
   const goToDetails = () => {
     clearError();
-    if (amount < MIN_DONATION) return fail(`The minimum donation is ${formatINR(MIN_DONATION)} — one meal.`, "amount");
+    if (amount < MIN_DONATION) return fail(`The minimum donation is ${formatINR(MIN_DONATION)}.`, "amount");
     if (amount > MAX_DONATION) return fail(`For gifts above ${formatINR(MAX_DONATION)}, please contact us directly.`, "amount");
     setStep("details");
   };
@@ -288,7 +288,7 @@ export function DonationCard({ className }: DonationCardProps) {
                 className={cn(
                   inputClass,
                   "pl-9 font-semibold placeholder:font-normal",
-                  // Long placeholders ("Even ₹50 feeds one elder tonight") must fit on phones.
+                  // Long placeholders ("Any amount from ₹500") must fit on phones.
                   card.detailedLevels && "placeholder:text-sm",
                   // Leave room for the hint on the right only while it is shown.
                   customInput || !card.detailedLevels ? "pr-28" : "pr-4",
@@ -330,7 +330,7 @@ export function DonationCard({ className }: DonationCardProps) {
           <p className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-center text-xs text-muted">
             <span className="inline-flex items-center gap-1">
               <Heart className="h-3.5 w-3.5 text-primary-green" />
-              {amount >= MIN_DONATION ? `${formatINR(amount)} = ${meals} freshly cooked meals` : `${formatINR(MIN_DONATION)} = one meal`}
+              {amount >= MIN_DONATION ? `${formatINR(amount)} = ${meals} freshly cooked meals` : `Minimum donation ${formatINR(MIN_DONATION)}`}
             </span>
             <span className="inline-flex items-center gap-1">
               <Lock className="h-3.5 w-3.5 text-primary-green" /> Secure payment via Razorpay

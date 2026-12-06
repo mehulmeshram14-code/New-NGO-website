@@ -1,4 +1,4 @@
-import { COST_PER_MEAL, formatINR, MAX_DONATION } from "@/data/donation";
+import { COST_PER_MEAL, formatINR, MAX_DONATION, MIN_DONATION } from "@/data/donation";
 
 export const ELDER_CAMPAIGN_PATH = "/campaign/no-elder-sleeps-hungry";
 const BENEFICIARIES = "/campaign/hunger-free/beneficiaries";
@@ -105,6 +105,6 @@ export const elderCampaign = {
 
   finalCta: {
     title: "Somewhere tonight, an elder is waiting for dinner. Let it be yours that reaches them.",
-    button: `Feed an Elder for ${formatINR(COST_PER_MEAL)}`,
+    button: `Feed Elders for ${formatINR(MIN_DONATION)}`,
   },
 };

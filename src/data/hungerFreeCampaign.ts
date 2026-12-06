@@ -111,7 +111,7 @@ export const hungerFreeCampaign = {
     },
     {
       question: "Can I give a different amount?",
-      answer: `Yes. Enter any amount from ${formatINR(MIN_DONATION)} (one meal) under "Other amount". For gifts above ${formatINR(MAX_DONATION)}, please contact us directly.`,
+      answer: `Yes. Enter any amount from ${formatINR(MIN_DONATION)} under "Other amount". For gifts above ${formatINR(MAX_DONATION)}, please contact us directly.`,
     },
     {
       question: "Is the payment secure?",

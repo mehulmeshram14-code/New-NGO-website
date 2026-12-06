@@ -38,7 +38,7 @@ export function StickyDonateBar() {
             {validAmount ? `${mealsFor(amount)} warm meals` : "Feed someone"}
           </p>
           <p className="truncate text-xs text-muted">
-            {validAmount ? "cooked and served tonight" : `${formatINR(MIN_DONATION)} = one meal`}
+            {validAmount ? "cooked and served tonight" : `Minimum donation ${formatINR(MIN_DONATION)}`}
           </p>
         </div>
         <button

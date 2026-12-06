@@ -4,7 +4,7 @@
  */
 export const COST_PER_MEAL = 50; // ₹ per freshly cooked meal
 
-export const MIN_DONATION = COST_PER_MEAL; // one meal
+export const MIN_DONATION = 500; // smallest custom amount accepted (₹)
 export const MAX_DONATION = 500000; // above this, donors are asked to contact us
 
 export const mealsFor = (amount: number) => Math.floor(amount / COST_PER_MEAL);

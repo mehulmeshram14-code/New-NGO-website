@@ -675,7 +675,7 @@ async function runTestSuite() {
   }
 
   // --------------------------------------------------------------------------
-  // TESTS 28-31: Donor details rules (name + phone required, email optional, ₹50 minimum)
+  // TESTS 28-31: Donor details rules (name + phone required, email optional, ₹500 minimum)
   // --------------------------------------------------------------------------
   const base = { amount: 1000, donorName: "Asha Patil", donorPhone: "+91 98765-43210" };
   const check = (input: unknown) => CreateDonationOrderSchema.safeParse(input);
@@ -702,11 +702,11 @@ async function runTestSuite() {
     recordTest(30, "Phone numbers are normalised and validated", false, (err as Error).message);
   }
   try {
-    const below = check({ ...base, amount: 49 });
-    const oneMeal = check({ ...base, amount: 50 });
-    recordTest(31, "Minimum donation is one meal (₹50)", !below.success && oneMeal.success, `₹49 rejected: ${!below.success}, ₹50 accepted: ${oneMeal.success}`);
+    const below = check({ ...base, amount: 499 });
+    const atMin = check({ ...base, amount: 500 });
+    recordTest(31, "Minimum donation is ₹500", !below.success && atMin.success, `₹499 rejected: ${!below.success}, ₹500 accepted: ${atMin.success}`);
   } catch (err: unknown) {
-    recordTest(31, "Minimum donation is one meal (₹50)", false, (err as Error).message);
+    recordTest(31, "Minimum donation is ₹500", false, (err as Error).message);
   }
 
   console.log("\n================================================================================");

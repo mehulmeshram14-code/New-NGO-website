@@ -35,7 +35,7 @@ export const CreateDonationOrderSchema = z.object({
     .number()
     .int("Donation amount must be an integer in Rupees")
     .positive("Donation amount must be greater than zero")
-    .min(MIN_DONATION, `Minimum donation amount is ${formatINR(MIN_DONATION)} (one meal).`)
+    .min(MIN_DONATION, `Minimum donation amount is ${formatINR(MIN_DONATION)}.`)
     .max(MAX_DONATION, `For donations above ${formatINR(MAX_DONATION)}, please contact our team directly.`),
   frequency: z.enum(["one_time", "monthly"]).default("one_time"),
   // Only known campaigns; the server derives the stored name from src/data/campaigns.ts.
